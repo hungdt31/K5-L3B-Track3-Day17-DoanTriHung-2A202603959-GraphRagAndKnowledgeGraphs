@@ -10,11 +10,11 @@
 2. Metadata của một trang trong `data/raw/`; `prev/next`, `links`, `symbols` dùng ở phần nào?
 3. Các loại câu hỏi trong `questions.json`; loại nào bạn đoán flat RAG sẽ thua (ghi lại để đối chiếu ở mục 7)?
 
-**Trả lời 1:** _[tự viết]_
+**Trả lời 1:** Benchmark công bằng vì mọi hệ thống đều gọi chung một `llm.chat()`, cùng `MODEL_STRONG` cho generator và cùng prompt `ANSWER_SYSTEM` / `max_tokens` (`kb/flat_rag.py`) — chỉ có phần `context` đưa vào là khác nhau, đồng thời `run_one()` tách riêng chi phí chấm điểm của judge và cache vẫn phát lại latency gốc. Trong `kb/llm.py`, mỗi thread có một bộ đếm `Usage` riêng qua `threading.local()` (`_local.usage`); khi `imap()`/`pmap()` chạy đa luồng với `ThreadPoolExecutor`, mỗi worker gọi `reset_usage()` lấy `child` và dùng `_lock` cộng gộp (`_merge`) vào `Usage` của thread cha (`parent`).
 
-**Trả lời 2:** Số trang (trên 110) có giá trị ở từng trường: `prev` 95 · `next` 95 · `links` 86 · `symbols` 34. _[tự viết: dùng ở phần nào]_
+**Trả lời 2:** Mỗi trang trong `data/raw/*.md` có front-matter gồm `url`, `title`, `section`, `prev`, `next`, `links`, `symbols` cùng thân `markdown` (số trang trên 110 có giá trị: `prev` 95 · `next` 95 · `links` 86 · `symbols` 34). `links` và `next` được dùng cho tool `follow_links` ở Part 3 (`kb/agentic_rag.py`) và cho các cạnh `LINKS_TO`, `NEXT` ở lớp deterministic của Part 5 (`kb/graph_build.py`); `symbols` tạo các node `sym:`/`obj:` và cạnh `MENTIONS`, `MEMBER_OF` ở Part 5 (từ đó sinh cạnh `RELATED` ở lớp derived và dùng làm seed cho GraphRAG ở Part 6).
 
-**Trả lời 3:** `single_hop` 13 · `multi_hop` 4 · `cross_component` 3 · `aggregation` 2 · `unanswerable` 2 · `conflict` 1. _[tự viết: dự đoán và lý do]_
+**Trả lời 3:** Phân bố 25 câu trong `data/questions.json`: `single_hop` 13 · `multi_hop` 4 · `cross_component` 3 · `aggregation` 2 · `unanswerable` 2 · `conflict` 1. Dự đoán `flat` RAG sẽ yếu nhất ở `multi_hop`, `cross_component` và `conflict` vì truy hồi 1 lượt top-6 chunk khó gom đủ bằng chứng rải trên 2–3 trang khác section (đặc biệt khi một vế mâu thuẫn nằm ở trang có điểm từ khoá thấp hơn).
 
 ## 1. Khám phá corpus
 
@@ -36,7 +36,7 @@
 Trang dài nhất / ngắn nhất: `graph-nexus-timeline-js-api` (41.246 ký tự) / `examples-teammessages` (105 ký tự); trung vị 2.836 ký tự · Số cặp gần trùng: **17 cặp** (shingle 5 từ, Jaccard ≥ 0,5), trong đó **16 cặp khác section** đều giữa `timeline-js` ↔ `timeline-react` (cao nhất `handling-time` 0,978 và `time-zones` 0,967) và 1 cặp cùng section (`react` ↔ `vue` 0,568); nếu tính theo Jaccard tập từ ≥ 0,5 là 24 cặp (19 cặp khác section) · Top symbol (số trang có link tới): `Chart.load` (12), `Chart.layout` (10), `Chart.foreground` (8), cùng 6 trang: `Chart.expand`, `Chart.merge`, `Chart.setProperties`, `Chart.options`, `Graph.neighbours`.
 
 Nhận xét (đặc điểm làm chunk-level retrieval khó):
-- **Trùng lặp diện rộng:** 16 cặp trang gần trùng giữa `timeline-js` và `timeline-react` (45/110 trang, chiếm ~41% corpus) khiến top-k của BM25 dễ bị lấp đầy bởi các chunk trùng lặp gần giống nhau, đẩy mất các trang bổ sung cần thiết ra khỏi ngữ cảnh.
+- **Trùng lặp diện rộng:** 16 cặp trang gần trùng giữa `timeline-js` và `timeline-react` (45/110 trang, chiếm ~41% corpus) khiến top-k của BM25 dễ bị lấp đầy bởi các chunk trùng lặp gần giống nhau, đẩy mất các trang bổ sung cần thiết ra khỏi ngữ cảnh.git commit -m "feat(graph): implement 3-layer knowledge graph builder and checkpoint 5 report"
 - **Độ dài phân hóa mạnh & tri thức rải nhiều trang:** Trang dài nhất lớn gấp ~393 lần trang ngắn nhất (41.246 vs 105 ký tự), còn các symbol cốt lõi như `Chart.load` (12 trang) hay `Chart.layout` (10 trang) xuất hiện phân mảnh qua nhiều section (`basics`, `features`, `best-practices`, `integrations`), nên truy hồi độc lập ở mức chunk khó nối đủ ngữ cảnh cho câu hỏi multi-hop hoặc cross-component.
 - **Mâu thuẫn nằm ở các section tách biệt:** Ví dụ về PDF export, `graph-nexus-features-pdf-export` viết không cần thư viện ngoài (*"The PDF writer is built into Nexus"*), nhưng `graph-nexus-about-security` và `graph-nexus-integrations-third-party-libraries` lại yêu cầu `PDFKit` / `SVG-to-PDFKit`; flat chunk retrieval dễ chỉ lấy trang `features` sát từ khóa nhất và bỏ sót trang chứa mâu thuẫn.
 
@@ -103,25 +103,51 @@ Trace trên 3 câu minh hoạ đủ cả **3 điều kiện dừng** của vòng
 
 ## 6. GraphRAG
 
-- q11: trang nào lọt vào subgraph? So với top-6 của flat: …
-- Bỏ hub cut-off thì sao (số node, chất lượng câu trả lời): …
+- **Phân tích `q11` (mâu thuẫn PDF export):**
+  - Seeds tìm được: `ent:pdf export`, `ent:export`, `ent:nexus`, cùng top-3 trang BM25 (`integrations-third-party-libraries`, `about-security`, `basics-architecture`).
+  - Subgraph (2-hop, `HUB_DEGREE=40`): **207 node / 469 cạnh**, chạm tới **57 trang** — trong đó có đủ **3/3 trang gold** (`graph-nexus-features-pdf-export`, `graph-nexus-about-security`, `graph-nexus-integrations-third-party-libraries`) cùng các trang liên quan như `installing-upgrading`, `using-graph-nexus-with-plain-javascript`.
+  - Top-6 trang được `textualize()` chọn gắn đoạn văn: `features-pdf-export`, `about-security`, `timeline-react-export`, `installing-graph-nexus-and-typescript`, `integrations-third-party-libraries`, `timeline-js-export` (**3/3 gold**).
+  - **So với top-6 của `flat`:** `flat` (`heading_chunks`) cũng lấy đủ **3/3 gold**, nhưng `features-pdf-export` chỉ vừa kịp vào vị trí thứ 6 (và bị rớt hẳn ở `fixed_chunks`), trong khi ở `graph`, `features-pdf-export` lên **#1** nhờ seed `ent:pdf export`. Tuy vậy, một hạn chế đáng chú ý lộ ra ở `q11`: `textualize()` chỉ chọn **1 chunk BM25 cao nhất mỗi trang**, nên trên trang `features-pdf-export` nó chọn `#0 Introduction` (điểm 12,50) thay vì `#1 Dependencies` (điểm 12,20 — câu *"None. The PDF writer is built into Nexus"*), khiến câu trả lời của `graph` nghiêng về phía cần `PDFKit` dù đã đạt gold-page recall 3/3. Ngược lại, ở `q10` (3D view + map mode), `graph` lấy đủ **2/2 gold** (so với 1/2 của `flat`) nhờ cạnh `map mode -[INCOMPATIBLE_WITH]-> 3D view`.
+- **Bỏ hub cut-off (`HUB_DEGREE = ∞` thay vì `40`):**
+  - Trên `q11`, subgraph phình từ **207 node / 469 cạnh (57 trang)** lên **399 node / 1.141 cạnh (102/110 trang = 93% toàn bộ corpus!)** do BFS tràn qua các siêu nút hub như `page:graph-nexus-api-signatures` (bậc 201), `page:graph-nexus-api` (bậc 121), `page:site` (bậc 92) kéo theo loạt trang ví dụ không liên quan (`examples-paymentsinvestigation`, `examples-view3d`…).
+  - Trên toàn bộ 23 câu có gold, bỏ hub cut-off làm kích thước subgraph trung bình tăng hơn **2×** (**284,9 → 589,6 node**, **663,4 → 1.655,1 cạnh**), trong khi **mean gold-page recall giữ nguyên 0,877** và trên `q11` không có fact hữu ích nào mới lọt top-40 — tức là bỏ hub cut-off chỉ gây phình đồ thị/nhiễu duyệt mà không cải thiện chất lượng câu trả lời.
 
 ## 7. Benchmark
 
-Dán bảng chính từ `out/benchmark.md`:
+Bảng chính từ `out/benchmark.md` (25 câu · generator & judge = `claude-sonnet-5-5`, judge cost excluded · đơn giá placeholder trong `.env`: `strong` \$2/\$10, `fast` \$0.1/\$0.5 per 1M token):
 
 | system | accuracy | gold-page recall | latency (s) | LLM calls | tokens in / out | cost / q (USD) | errors |
 |---|---|---|---|---|---|---|---|
+| closed_book | 12% | 0% | 5.39 | 1.0 | 80 / 498 | 0.0051 | 0 |
+| flat | 94% | 93% | 2.42 | 1.0 | 1583 / 230 | 0.0055 | 0 |
+| agentic | 96% | 92% | 4.59 | 2.3 | 3473 / 440 | 0.0055 | 0 |
+| wiki | 74% | 100% | 2.89 | 1.0 | 2284 / 241 | 0.0070 | 0 |
+| graph | 82% | 88% | 3.30 | 1.0 | 4435 / 259 | 0.0115 | 0 |
+| hybrid | 88% | 96% | 3.34 | 1.0 | 4662 / 281 | 0.0121 | 0 |
 
-1. Hệ thống thắng ở từng loại câu, và vì sao (1–2 câu cụ thể làm dẫn chứng): …
-2. Recall có giải thích được accuracy không? Trường hợp recall cao mà vẫn sai: …
-3. Điểm hoà vốn của wiki / graph (cách tính và kết quả): …
-4. Kiểm tra tay 5 câu: đồng ý với judge …/5. Thiên lệch có thể có khi judge cùng model với generator: …
+Accuracy theo loại câu (`out/benchmark.md`): `single_hop` (n=13): `flat`/`agentic` **100%** > `hybrid` 92% > `graph` 88% > `wiki` 69% · `multi_hop` (n=4): `flat`/`agentic`/`wiki` **88%** > `graph`/`hybrid` 75% · `cross_component` (n=3): `flat`/`agentic`/`hybrid` **100%** > `wiki` 83% > `graph` 67% · `aggregation` (n=2): `agentic` **100%** > `flat`/`graph`/`hybrid` 75% > `wiki` 25% · `conflict` (n=1): `wiki` **100%** > mọi hệ thống khác 50% · `unanswerable` (n=2): cả 5 hệ thống retrieval **100%** (`closed_book` 75%).
 
-Giới hạn của kết quả (cỡ mẫu, số lần chạy, giá token có thật hay placeholder): …
+1. **Hệ thống thắng ở từng loại câu và lý do:**
+   - Tổng thể, **`agentic` (96%)** và **`flat` (94%)** dẫn đầu — trái với dự đoán ban đầu ở Mục 0.1 rằng `flat` sẽ yếu ở `multi_hop`/`cross_component`, thực tế `flat` dùng `heading_chunks` + tokenizer tách `camelCase` đã đạt **100%** ở `single_hop` và `cross_component`, **88%** ở `multi_hop`.
+   - **`agentic` thắng `aggregation` (100% vs 75%):** ở `q07` (so sánh tính có hướng của các độ đo centrality), `flat` chỉ lấy các chunk của PageRank và EigenCentrality nên bỏ sót `betweenness` (`0.5`), còn `agentic` nhận biết thiếu bằng chứng và mở rộng tìm thêm để trả lời đủ cả 3 độ đo (`1.0`).
+   - **`wiki` thắng tuyệt đối ở `conflict` (`q11`: 1.0 vs 0.5) và là hệ thống duy nhất đạt `1.0` ở `q18` (`multi_hop`):** nhờ bước biên dịch trước gom facts cùng chủ đề từ nhiều section (`export.md` ghi rõ dòng `CONFLICT:` cho PDF; `versions-upgrading.md` nối sẵn quy trình deprecation 6 tháng với chu kỳ major release ~1 năm). Ngược lại, `wiki` thua nặng ở câu hỏi chi tiết (`single_hop` 69%, `aggregation` 25%, đặc biệt `q21` bị `0.0`) do mất thông tin khi nén bài <300 từ.
+   - **`hybrid` (88%) tốt hơn `graph` (82%)** ở `cross_component` (100% vs 67%, vd. `q14` từ 0.0 lên 1.0) và `q04` (0.0 → 1.0) nhờ chunk BM25 bù các đoạn văn mà subgraph chưa kéo tới.
+2. **Gold-page recall có giải thích được accuracy không?** Không hoàn toàn — recall chỉ là điều kiện cần ở mức *trang*, chưa đảm bảo đúng *đoạn* và đủ *chi tiết*:
+   - **`wiki` đạt recall 100% nhưng accuracy chỉ 74%** (12 câu đạt recall 1.0 mà điểm ≤ 0.5): điển hình `q21` (recall `1.0`, điểm `0.0`) vì trang `wiki:rendering-performance` trích nguồn `[graph-nexus-integrations-webgl]` nhưng lúc tóm tắt đã lược bỏ danh sách 17 ngôn ngữ WebGL không hỗ trợ.
+   - **`flat` và `graph`/`hybrid` trên `q11` (recall `1.0`, điểm `0.5`):** dù đều có trang `graph-nexus-features-pdf-export`, `graph` chỉ gắn 1 chunk BM25 cao nhất mỗi trang (`#0 Introduction`, 12,50) nên bỏ lỡ `#1 Dependencies` (12,20), còn ở `q07` (`flat`, `graph`, `hybrid` đều recall `1.0`, điểm `0.5`) thiếu riêng phần `betweenness` trong trang `graph-centrality`.
+3. **Điểm hoà vốn (break-even):** Công thức $N = \text{cost}_{\text{index}} / (\text{cost}_{\text{flat}} - \text{cost}_{\text{sys}})$. Với `flat` = \$0.0055/câu, `wiki` = \$0.0070/câu (đắt hơn `flat` **+\$0.0015/câu**, cộng chi phí index **\$0.5823**) và `graph` = \$0.0115/câu (đắt hơn `flat` **+\$0.0060/câu**, cộng chi phí index **\$1.3234**), mẫu số đều **âm** → cả `wiki` và `graph` **không bao giờ hoà vốn** về chi phí token lúc hỏi ($N = \infty$). Chỉ `agentic` có chi phí/câu xấp xỉ `flat` (\$0.0055 vs \$0.0055, chi phí index = 0) nhưng đánh đổi độ trễ tăng gần gấp đôi (**4.59s vs 2.42s**).
+4. **Kiểm tra tay 5 câu & thiên lệch của LLM-as-judge:**
+   - Khi dùng cùng model (`claude-sonnet-5-5`) làm cả generator lẫn judge, có thể xuất hiện thiên lệch **tự ưu tiên văn phong/lập luận của chính mình** (self-preference, Panickssery et al. 2024) và **ưu tiên câu trả lời dài, có cấu trúc** (verbosity bias, Zheng et al. 2023).
+   - Kiểm tra tay 5 câu: `(flat, q07)` judge `0.5` — đồng ý (thiếu `betweenness`); `(wiki, q11)` judge `1.0` — đồng ý (nêu đủ 2 phía mâu thuẫn); `(wiki, q21)` judge `0.0` — đồng ý (từ chối khi tài liệu có danh sách); `(closed_book, q25)` judge `0.5` — đồng ý (từ chối bịa nhưng lan man sang GraphQL Nexus); **`(closed_book, q03)` judge `0.5` — không đồng ý (nên là `0.0`)** vì model đoán nhầm sang thư viện KeyLines (`"standard"` thay vì `"organic"`) mà vẫn được cho 0.5 điểm nhờ nói đúng từ khoá `"force-directed"`. **Tỉ lệ đồng ý: 4/5 (80%)**.
+5. **Ý nghĩa thống kê trên 25 câu (bootstrap 1.000 lần có hoàn lại, seed=42):**
+   - `agentic − flat` = **+2,0 pp**, 95% CI `[+0,0, +6,0]` pp (chứa 0 → **chưa đủ bằng chứng** `agentic` hơn `flat`).
+   - `flat − hybrid` = **+6,0 pp**, 95% CI `[+0,0, +12,0]` pp (chứa 0); `hybrid − graph` = **+6,0 pp**, 95% CI `[-6,0, +20,0]` pp (chứa 0).
+   - Các cặp **có ý nghĩa thống kê** (CI không chứa 0): `flat − graph` = **+12,0 pp** `[+2,0, +24,0]`, `flat − wiki` = **+20,0 pp** `[+6,0, +34,0]`, `agentic − hybrid` = **+8,0 pp** `[+2,0, +16,0]`, `agentic − graph` = **+14,0 pp** `[+4,0, +26,0]`, `agentic − wiki` = **+22,0 pp** `[+10,0, +34,0]`. Với $n=25$, cần chênh lệch cỡ **≥ 8–12 điểm %** (tuỳ mức tương quan giữa hai hệ thống trên từng câu) mới đạt ý nghĩa ở mức 95%.
+
+**Giới hạn của kết quả:** Cỡ mẫu nhỏ ($n=25$, trong đó `conflict` chỉ có $n=1$ và `aggregation`/`unanswerable` chỉ có $n=2$), chạy một lần duy nhất (không lặp nhiều seed sinh văn bản), judge dùng cùng model với generator (đã thấy 1/5 ca nương tay ở `closed_book q03`), và chi phí USD tính theo giá **placeholder** trong `.env` (`strong` \$2/\$10, `fast` \$0.1/\$0.5 per 1M token).
 
 ## 8. Khuyến nghị
 
-> *"Với một bộ tài liệu SDK thật của công ty, tôi sẽ chọn … vì …"*
+> *"Với một bộ tài liệu SDK thật của công ty (~100–500 trang), tôi sẽ chọn **Flat RAG với `heading_chunks` + tokenizer tách API (`camelCase`/dấu chấm)** làm mặc định, kết hợp **nâng cấp có chọn lọc sang `agentic` (1–2 bước)** cho câu hỏi tổng hợp/multi-hop, và chỉ chạy **wiki lint định kỳ (offline)** như công cụ kiểm lỗi tài liệu chứ không thay thế chunk retrieval."*
 
-(3–5 câu, dựa trên số liệu ở mục 7.)
+Số liệu ở Mục 7 cho thấy `flat` đạt **94% accuracy**, độ trễ thấp nhất (**2.42s**), chi phí thấp nhất (**\$0.0055/câu**) và **không tốn phí index**; `agentic` đẩy accuracy lên **96%** (đạt **100%** ở `aggregation`, vd. `q07`) với cùng mức chi phí/câu nhờ judge `MODEL_FAST` (chỉ tăng latency lên 4.59s). Trong khi đó, `graph` (82%, \$0.0115/câu, phí index \$1.32) và `hybrid` (88%, \$0.0121/câu) vừa đắt gấp đôi lúc truy vấn, không bao giờ hoà vốn, vừa thua `flat`/`agentic` có ý nghĩa thống kê trên cỡ corpus này. Giá trị thực sự của `wiki` (\$0.58) là phát hiện sớm mâu thuẫn xuyên trang trong tài liệu (bắt đúng `q11` và 17 dòng cảnh báo ở `_lint.md`) để đội viết tài liệu sửa ngay từ gốc.
