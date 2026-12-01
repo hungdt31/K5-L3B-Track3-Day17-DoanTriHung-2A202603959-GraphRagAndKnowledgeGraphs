@@ -75,8 +75,12 @@ Trace trên 3 câu minh hoạ đủ cả **3 điều kiện dừng** của vòng
 
 ## 4. Compiled wiki
 
-- Dòng `CONFLICT:` tìm được (trích nguyên văn) và kết quả kiểm tra trên trang gốc: …
-- Chi phí index wiki (`out/index_costs.json`): … lời gọi, … token vào / … token ra.
+- **Phát hiện mâu thuẫn (`data/wiki/_lint.md` — 17 dòng cảnh báo trên 22/22 bài chủ đề hoàn chỉnh, phát hiện 16 trang gần trùng `timeline-react-*` → `timeline-js-*`):**
+  - Trích nguyên văn từ `data/wiki/export.md`:
+    > `CONFLICT: PDF export is built in and needs no dependency, import or script tag [graph-nexus-features-pdf-export] vs Nexus includes extra dependencies for map mode and PDF export [graph-nexus-installing-using-graph-nexus-with-plain-javascript].`
+  - Ngoài ra `data/wiki/dependencies-security.md` cũng phát hiện mâu thuẫn liên quan (`"no runtime dependencies" [site]` vs `Leaflet and PDFKit used by optional features [graph-nexus-integrations-third-party-libraries]`) cùng mâu thuẫn về yêu cầu obfuscation (`best-practices-obfuscation-requirements` vs `timeline-js-obfuscation-requirements`) và mặc định `showEventFolds` (`timeline-js-migration` vs `timeline-js-events`).
+  - **Kiểm chứng trên trang gốc (`data/raw/`):** Hoàn toàn chính xác — `graph-nexus-features-pdf-export.md` ghi *"None. The PDF writer is built into Nexus, so there is nothing extra to install, import or load with a script tag"*, trong khi `graph-nexus-installing-using-graph-nexus-with-plain-javascript.md` ghi *"Nexus also includes extra dependencies for map mode and PDF export"*, còn `graph-nexus-about-security.md` và `graph-nexus-integrations-third-party-libraries.md` nêu rõ cần `PDFKit` (và tuỳ chọn `SVG-to-PDFKit`). Chạy `--ask` cho `q11`, wiki chỉ ra rõ cả hai phía mâu thuẫn thay vì chọn một phía.
+- **Chi phí index wiki (`out/index_costs.json`):** **132** lời gọi LLM (110 `fast` + 22 `strong`), **318.403** token vào / **89.019** token ra, tổng thời gian LLM **509,3s**, ước tính **\$0.5823**.
 
 ## 5. Knowledge graph
 
