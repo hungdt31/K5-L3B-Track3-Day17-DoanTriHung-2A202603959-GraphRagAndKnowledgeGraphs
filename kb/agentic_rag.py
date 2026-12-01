@@ -84,8 +84,29 @@ def _context(evidence: dict[str, dict]) -> str:
 def judge(question: str, evidence: dict[str, dict], history: list[dict]) -> dict:
     """Ask the fast model for a sufficiency verdict + next action. Always returns a dict with
     keys sufficient (bool), missing (str), action (str), arg (str)."""
-    # Part 3 — TODO: build the prompt (question, evidence, previous actions), call llm.chat with
-    raise NotImplementedError("TODO(Part 3): build the prompt (question, evidence, previous actions), call llm.chat with")
+    pages = list(dict.fromkeys(it["slug"] for it in evidence.values()))
+    hist_lines = [
+        f"{i}. {h['action']}({h.get('arg', '')}) -> added {h.get('added', 0)} (missing: {h.get('missing', '')})"
+        for i, h in enumerate(history, 1)
+    ]
+    prompt = (
+        f"Question: {question}\n\n"
+        f"Pages already in evidence: {', '.join(pages) or '(none)'}\n"
+        f"Previous actions (do NOT repeat):\n"
+        + ("\n".join(hist_lines) if hist_lines else "(none)")
+        + f"\n\nEvidence:\n{_context(evidence)}\n\nVerdict JSON:"
+    )
+    resp = llm.chat(prompt, system=JUDGE_SYSTEM, tier="fast", max_tokens=250)
+    raw = llm.parse_json(resp, default={})
+    if not isinstance(raw, dict):
+        raw = {}
+    sufficient = bool(raw.get("sufficient", False))
+    missing = str(raw.get("missing") or "").strip()
+    action = str(raw.get("action") or "answer").strip()
+    arg = str(raw.get("arg") or "").strip()
+    if sufficient or action not in TOOLS or not arg:
+        action = "answer"
+    return {"sufficient": sufficient, "missing": missing, "action": action, "arg": arg}
 
 
 def answer(question: str, max_steps: int = 4) -> dict:
@@ -98,8 +119,36 @@ def answer(question: str, max_steps: int = 4) -> dict:
     3. generate(question, context). Record whether the last verdict was sufficient: that is the
        signal for *selective generation* (you may abstain when it is False).
     """
-    # Part 3 — TODO: implement the loop described above
-    raise NotImplementedError("TODO(Part 3): implement the loop described above")
+    evidence: dict[str, dict] = {it["id"]: it for it in tool_search(question)}
+    trace: list[dict] = []
+    for _ in range(max_steps):
+        verdict = judge(question, evidence, trace)
+        step = {**verdict, "added": 0}
+        trace.append(step)
+        if verdict["action"] == "answer" or not verdict["arg"]:
+            break
+        tool = TOOLS.get(verdict["action"])
+        if tool is None:
+            break
+        new = [it for it in tool(verdict["arg"]) if it["id"] not in evidence]
+        step["added"] = len(new)
+        if not new:
+            break
+        for it in new:
+            evidence[it["id"]] = it
+
+    context = _context(evidence)
+    sufficient = bool(trace and trace[-1]["sufficient"])
+    text = generate(question, context)
+    pages = list(dict.fromkeys(it["slug"] for it in evidence.values()))
+    return {
+        "answer": text,
+        "pages": pages,
+        "steps": len(trace),
+        "sufficient": sufficient,
+        "trace": trace,
+        "context_tokens": llm.approx_tokens(context),
+    }
 
 
 if __name__ == "__main__":

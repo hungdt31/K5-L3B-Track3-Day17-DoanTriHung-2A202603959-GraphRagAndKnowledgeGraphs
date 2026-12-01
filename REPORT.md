@@ -61,13 +61,17 @@ Thống kê trên toàn bộ 23 câu hỏi có `gold_pages` (chạy `python -m o
 
 ## 3. Agentic loop
 
-| Câu | Số bước | Chuỗi hành động | Dừng vì |
-|---|---|---|---|
-| (dừng ngay bước 1) | | | |
-| (phải `follow_links`) | | | |
-| q24 hoặc q25 | | | |
+Trace trên 3 câu minh hoạ đủ cả **3 điều kiện dừng** của vòng lặp (đủ ngữ cảnh, hết `max_steps=4` có dùng `follow_links`, và bị kẹt `added=0`):
 
-Agentic tốn thêm bao nhiêu lời gọi LLM / token so với flat?
+| Câu | Số bước | Chuỗi hành động (`[+added]`) | Dừng vì |
+|---|---|---|---|
+| `q01` (dừng ngay bước 1) | 1 | `answer()` | Đủ ngữ cảnh (`sufficient=True`); tìm thấy ngay `GraphNexus.webGLSupport()` |
+| `q25` (phải `follow_links`, unanswerable) | 4 | `search("Svelte installation graph-nexus")[+4]` → `open_page("graph-nexus-timeline-js-getting-started")[+1]` → **`follow_links("graph-nexus")[+1]`** → `open_page("graph-nexus-installing-installing-graph-nexus")[+1]` | Hết ngân sách `max_steps=4` (`sufficient=False`) → trả lời từ chối *"The documentation does not cover this."* |
+| `q24` (unanswerable) | 3 | `search("commercial license price per developer seat")[+1]` → `search("Graph Nexus pricing plans subscription license terms")[+3]` → `search("Graph Nexus commercial license seat pricing enterprise")[+0]` | Bị kẹt — hành động bước 3 không thêm bằng chứng mới (`added=0`, `sufficient=False`) → trả lời từ chối |
+
+**Chi phí `agentic` so với `flat`** (đo trên 11 câu gồm `q01, q06, q09, q10, q11, q14, q17, q18, q23, q24, q25`):
+- **Số lời gọi LLM:** `flat` luôn tốn **1** lời gọi (`strong`), còn `agentic` tốn thêm đúng `steps` lời gọi `fast` judge — trung bình **2.45 lời gọi/câu** (**+1.45** lời gọi; từ **2** lời gọi ở câu dừng bước 1 như `q01` đến **4–5** lời gọi ở câu unanswerable `q24`, `q25`).
+- **Token & chi phí:** trung bình `agentic` dùng **4.177** token vào / **530** token ra (**+2.607 in / +321 out**, ~2,6× so với `flat`: 1.570 in / 210 out), nhưng tổng chi phí chỉ tăng **1,14×** (\$0.00598 vs \$0.00524/câu) vì judge chạy trên `MODEL_FAST` rẻ hơn `MODEL_STRONG` và `tool_search(k=4)` ban đầu gọn hơn `k=6` của `flat`. Tuy nhiên ở câu không có đáp án như `q25`, vòng lặp 4 bước làm chi phí vọt lên **3,95×** `flat` (\$0.01484 vs \$0.00376); đồng thời ở `q11`, judge sớm kết luận `sufficient=True` ngay bước 1 khi `k=4` mới có 2 trang cùng nói cần `PDFKit`, nên bỏ lỡ mâu thuẫn ở `features-pdf-export`.
 
 ## 4. Compiled wiki
 
