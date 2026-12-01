@@ -84,13 +84,22 @@ Trace trên 3 câu minh hoạ đủ cả **3 điều kiện dừng** của vòng
 
 ## 5. Knowledge graph
 
-| Loại node / quan hệ | Số lượng | Lớp |
-|---|---|---|
-| … | … | … |
+Đồ thị đầy đủ (`out/graph.json`, 110 trang): **1.082 node** và **4.067 cạnh** (chi phí build: **110** lời gọi `strong`, **181.890** token vào / **95.963** token ra, **613,9s**, **\$1.3234**; bản `--no-llm` có 398 node / 1.398 cạnh):
 
-- Tỉ lệ triple bị loại: sai ontology …%, sai evidence …%.
-- 3 triple hữu ích nhất: …
-- 1 triple sai lọt qua bộ lọc, và vì sao lọt: …
+| Nhóm | Loại node / quan hệ | Số lượng | Lớp |
+|---|---|---|---|
+| **Node (1.082)** | `Symbol` (266), `Page` (110), `Section` (11), `Object` (11) | **398** | `deterministic` |
+| **Node (1.082)** | `Feature` (199), `Option` (135), `Value` (89), `Component` (66), `Method` (66), `Library` (59), `Mode` (43), `Event` (27) | **684** | `llm` |
+| **Cạnh (4.067)** | `MENTIONS` (434), `LINKS_TO` (347), `MEMBER_OF` (256), `IN_SECTION` (110), `NEXT` (95) | **1.242** | `deterministic` |
+| **Cạnh (4.067)** | `CONFIGURED_BY` (256), `REQUIRES` (214), `PART_OF` (145), `DEFAULT_IS` (84), `ALTERNATIVE_TO` (73), `INCOMPATIBLE_WITH` (47), `IGNORES` (45), `REPLACED_BY` (25) | **889** | `llm` |
+| **Cạnh (4.067)** | `MENTIONED_IN` (1.220), `RELATED` (716) | **1.936** | `derived` |
+
+- **Tỉ lệ triple bị loại (trên tổng 889 triple thô LLM sinh ra từ 110 trang):** sai `relation` / thiếu `head`/`tail` **0%** (`0/889`), sai `evidence` **0%** (`0/889`, nhờ `claude-sonnet-5-5` tuân thủ tốt ontology đóng và trích nguyên văn); có **0,22%** (`2/889`, trên trang `timeline-react-state-management`) dùng loại thực thể ngoài danh mục (`Concept`) được chuẩn hoá về `Feature`.
+- **3 triple hữu ích nhất:**
+  1. `map mode -[INCOMPATIBLE_WITH]-> 3D view` (`[graph-nexus-features-3d-view]`, `"Map mode is always 2D: view3d is ignored while a map is shown."`) — trả lời trực tiếp câu cross-component `q10`.
+  2. `centrality metrics -[IGNORES]-> self links` (`[graph-nexus-features-self-links]`, `"The centrality metrics (betweenness, closeness, eigenCentrality and pageRank) don't consider self links in their calculations"`) — nối thẳng hai vế của câu multi-hop `q06`.
+  3. `PDF export -[REQUIRES]-> PDFKit` (`[graph-nexus-integrations-third-party-libraries]`, `"PDF export uses PDFKit and can also use SVG-to-PDFKit."`) — kết hợp với `PDF chart export -[REQUIRES]-> PDFKit` (`[graph-nexus-about-security]`) và các cạnh ở `[graph-nexus-features-pdf-export]` để lộ rõ mâu thuẫn ở `q11`.
+- **1 triple sai lọt qua bộ lọc và vì sao lọt:** `organic (Feature) -[REQUIRES]-> view3d (Option)` trên `[graph-nexus-features-3d-view]` với evidence `"With view3d on, every layout has depth. organic, tweak and structural place nodes in 3D directly"` (tương tự `z -[IGNORES]-> 2D view` bị đảo ngược chiều). Về thực tế `organic` là layout 2D mặc định và **không** cần `view3d`; triple lọt lưới vì `REQUIRES` hợp lệ trong `RELATIONS`, các `type` hợp lệ trong `ENTITY_TYPES`, và chuỗi trích dẫn xuất hiện nguyên văn trên trang nên qua `evidence_ok()` — bộ lọc chỉ kiểm **cú pháp ontology + khớp từ vựng**, không kiểm được **chiều suy luận hay ngữ nghĩa**.
 
 ## 6. GraphRAG
 

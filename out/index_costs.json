@@ -9,5 +9,45 @@
     "output_tokens": 89019,
     "llm_seconds": 509.3,
     "cost_usd": 0.5823
+  },
+  "graph": {
+    "nodes": 1082,
+    "edges": 4067,
+    "node_types": {
+      "Symbol": 266,
+      "Feature": 199,
+      "Option": 135,
+      "Page": 110,
+      "Value": 89,
+      "Component": 66,
+      "Method": 66,
+      "Library": 59,
+      "Mode": 43,
+      "Event": 27,
+      "Section": 11,
+      "Object": 11
+    },
+    "relations": {
+      "MENTIONED_IN": 1220,
+      "RELATED": 716,
+      "MENTIONS": 434,
+      "LINKS_TO": 347,
+      "MEMBER_OF": 256,
+      "CONFIGURED_BY": 256,
+      "REQUIRES": 214,
+      "PART_OF": 145,
+      "IN_SECTION": 110,
+      "NEXT": 95,
+      "DEFAULT_IS": 84,
+      "ALTERNATIVE_TO": 73,
+      "INCOMPATIBLE_WITH": 47,
+      "IGNORES": 45,
+      "REPLACED_BY": 25
+    },
+    "calls": 110,
+    "input_tokens": 181890,
+    "output_tokens": 95963,
+    "llm_seconds": 613.9,
+    "cost_usd": 1.3234
   }
 }
