@@ -42,11 +42,22 @@ Nhận xét (đặc điểm làm chunk-level retrieval khó):
 
 ## 2. Chunking, BM25, flat RAG
 
-| Câu hỏi | Gold page | `fixed` top-6 có gold? | `heading` top-6 có gold? |
-|---|---|---|---|
-| … | … | … | … |
+Thống kê trên toàn bộ 23 câu hỏi có `gold_pages` (chạy `python -m out.compare_chunks`, top-6 BM25; bổ sung `no-crumb` = `heading` bỏ dòng breadcrumb để tách riêng tác dụng của breadcrumb):
 
-Vì sao breadcrumb và tokenizer tách `camelCase` giúp BM25?
+| Câu hỏi | Loại | Gold page(s) | `fixed` top-6 (hạng đầu) | `heading` top-6 (hạng đầu) | `no-crumb` top-6 (hạng đầu) |
+|---|---|---|---|---|---|
+| `q01` | single_hop | `integrations-webgl` | 1/1 (#1) | 1/1 (#1) | 1/1 (#1) |
+| `q06` | multi_hop | `features-self-links`, `features-graph-centrality` | 2/2 (#2) | 2/2 (#1) | 2/2 (#1) |
+| `q09` | cross_component | `basics-map-mode`, `basics-combos` | 1/2 (#2) | 1/2 (#1) | 1/2 (#1) |
+| `q10` | cross_component | `features-3d-view`, `basics-map-mode` | 1/2 (#3) | 1/2 (#1) | 1/2 (#5) |
+| `q11` | conflict | `features-pdf-export`, `about-security`, `integrations-third-party-libraries` | 2/3 (#2) | **3/3 (#1)** | 3/3 (#1) |
+| `q13` | single_hop | `timeline-js-migration` | 1/1 (#2) | 1/1 (#1) | 1/1 (#1) |
+| `q18` | multi_hop | `about-deprecation-process`, `installing-upgrading` | 1/2 (#2) | 1/2 (#4) | 1/2 (#3) |
+| **Tổng 23 câu** | — | — | **recall 92%, MRR 0.86, 6.654 ký tự/câu** (499 chunk) | **recall 93%, MRR 0.95, 3.673 ký tự/câu** (808 chunk) | **recall 93%, MRR 0.89, 3.634 ký tự/câu** (808 chunk) |
+
+- **Chiến lược nào tốt hơn:** `heading_chunks` vượt trội hơn `fixed_chunks` — đưa đủ toàn bộ gold page vào top-6 ở **20/23** câu (so với **19/23** của `fixed`, nổi bật là `q11` lấy đủ cả 3/3 trang mâu thuẫn PDF trong khi `fixed` bỏ sót `features-pdf-export`), đồng thời nâng **MRR từ 0.86 → 0.95** và giảm gần một nửa dung lượng ngữ cảnh (**3.673 vs 6.654 ký tự/câu**).
+- **Vai trò của breadcrumb:** Nhiều mục con không lặp lại tên tính năng trong thân đoạn — ví dụ `q10`, thân chunk `graph-nexus-features-3d-view#9` chỉ ghi *"Map mode is always 2D: `view3d` is ignored..."* mà không hề nhắc cụm `"3D view"`. Nhờ tiền tố `3D View > Limitations`, BM25 đưa đúng chunk này lên **#1**; khi bỏ breadcrumb (`no-crumb`), chunk tụt xuống **#5** và MRR chung giảm từ **0.95 → 0.89**.
+- **Vai trò của tokenizer tách `camelCase` và `dotted.names`:** `tokenize()` vừa giữ nguyên định danh đầy đủ (`graphnexus.webglsupport`), vừa tách theo dấu chấm (`graphnexus`, `webglsupport`) và tách `camelCase` (`web`, `gl`, `support`). Nhờ đó BM25 khớp tốt cả khi câu hỏi nêu chính xác tên hàm (`chart.getAggregateInfo()` ở `q22`) lẫn khi diễn đạt tự nhiên (`"WebGL support"` ở `q01` khớp `webGLSupport`, `"self links"` ở `q05` khớp `selfLinks`).
 
 ## 3. Agentic loop
 
